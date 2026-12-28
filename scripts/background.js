@@ -11,6 +11,11 @@ notificationSound.volume = 0.3;
  */
 const displayedMessages = new Map();
 
+// Whether the message is open in the tab: it is displayed there and is not replaced by another selected one
+function isOpenMessage(tab, message) {
+    return displayedMessages.get(tab.id) === message.id;
+}
+
 function disableSymGroupingMenuitem(group) {
     browser.menus.update("rspamdSpamnessSymbolPopupGroup", {enabled: !group});
     browser.menus.update("rspamdSpamnessSymbolPopupUngroup", {enabled: group});
@@ -32,7 +37,7 @@ function sortSymbols(order) {
     messageHeader.updateHeaders();
 }
 
-async function sendMessageToRspamd(message, buttonId, windowId, tabIndex, action) {
+async function sendMessageToRspamd(message, buttonId, tab, action) {
     const localStorage = await browser.storage.local.get([
         "bayes-stripNonTextBodies",
         "fuzzyFlagHam",
@@ -107,6 +112,8 @@ async function sendMessageToRspamd(message, buttonId, windowId, tabIndex, action
         messageBody = libMimeStrip.stripNonTextBodies(rawText);
     }
 
+    const {windowId, index: tabIndex} = tab;
+
     function setNotificationAreaValue(messageName, string = "", logLevel = "warn", playSound = true) {
         const {logMethod, translatedMessage} = libBackground.prepareNotificationDetails(messageName, string, logLevel);
 
@@ -118,31 +125,36 @@ async function sendMessageToRspamd(message, buttonId, windowId, tabIndex, action
         if (playSound && (messageName || string)) notificationSound.play();
     }
 
+    // Shows a reply of Rspamd in the notification area: only there, and only while the message is open in the tab
+    function showReply(string, logLevel = "warn") {
+        if (isOpenMessage(tab, message)) setNotificationAreaValue(null, string, logLevel);
+    }
+
     async function sendRequestToRspamd(endpointType) {
         async function displayResponseNotification(response) {
             if (response.status === 200) {
                 if (action === "check") {
                     const [messageName, string, logLevel] = await handleResponse(response);
                     if (logLevel === "info") {
-                        setNotificationAreaValue(messageName, string, logLevel);
+                        showReply(string, logLevel);
                     } else {
                         libBackground.displayNotification(messageName, string, logLevel);
                     }
                 } else if (action === "fuzzy") {
-                    setNotificationAreaValue(
-                        null,
-                        "Fuzzy: " + browser.i18n.getMessage("spamness.alertText.trainedAs") + hamSpam,
-                        "info"
-                    );
+                    showReply("Fuzzy: " + browser.i18n.getMessage("spamness.alertText.trainedAs") + hamSpam, "info");
                 }
             } else if (action !== "bayes") {
-                setNotificationAreaValue(null, await libBackground.describeResponse(response), "log");
+                showReply(await libBackground.describeResponse(response), "log");
             }
         }
 
-        browser.spamHeaders.setHeaderHidden(windowId, tabIndex, "expandedRspamdSpamnessRow", false);
-        browser.spamHeaders
-            .setHeaderValue(windowId, tabIndex, "in-progress-spinner", "classListRemove", "spinner-hidden");
+        // The spinner is shown in the notification area, while the message is open in the tab
+        const shown = isOpenMessage(tab, message);
+        if (shown) {
+            browser.spamHeaders.setHeaderHidden(windowId, tabIndex, "expandedRspamdSpamnessRow", false);
+            browser.spamHeaders
+                .setHeaderValue(windowId, tabIndex, "in-progress-spinner", "classListRemove", "spinner-hidden");
+        }
 
         const serverUrl = libBackground.buildUrl(localStorage.serverBaseUrl, endpoint[endpointType]);
         try {
@@ -157,22 +169,27 @@ async function sendMessageToRspamd(message, buttonId, windowId, tabIndex, action
 
             return response;
         } catch (error) {
-            setNotificationAreaValue();
+            if (isOpenMessage(tab, message)) setNotificationAreaValue();
             libBackground.displayNotification("spamness.alertText.failedToSendRequestToRspamd", error.message);
             return null;
         } finally {
-            browser.spamHeaders
-                .setHeaderValue(windowId, tabIndex, "in-progress-spinner", "classListAdd", "spinner-hidden");
+            if (shown) {
+                browser.spamHeaders
+                    .setHeaderValue(windowId, tabIndex, "in-progress-spinner", "classListAdd", "spinner-hidden");
+            }
         }
     }
 
-    setNotificationAreaValue();
+    if (isOpenMessage(tab, message)) setNotificationAreaValue();
 
     if (action === "bayes") {
         const bayesRequestSequence = ["check", "bayes", "check"];
         let msg = "Bayes: ";
 
         for (const [index, endpointType] of bayesRequestSequence.entries()) {
+            // The scan after the training only shows its result: it is not needed, if the message is not open
+            if (index === bayesRequestSequence.length - 1 && !isOpenMessage(tab, message)) break;
+
             // eslint-disable-next-line no-await-in-loop
             const response = await sendRequestToRspamd(endpointType);
             if (!response) break;
@@ -183,11 +200,11 @@ async function sendMessageToRspamd(message, buttonId, windowId, tabIndex, action
                     // eslint-disable-next-line no-await-in-loop
                     msg += (await handleResponse(response))[1] + (index < bayesRequestSequence.length - 1 ? " 🡆 " : "");
                 }
-                setNotificationAreaValue(null, msg, "info");
+                showReply(msg, "info");
             } else {
                 // eslint-disable-next-line no-await-in-loop
                 msg += await libBackground.describeResponse(response);
-                setNotificationAreaValue(null, msg, "log");
+                showReply(msg, "log");
                 break;
             }
         }
@@ -223,9 +240,6 @@ async function performTrainingAction(buttonId, windowId, tabIndex, selectedActio
     let ids = [];
     // eslint-disable-next-line no-useless-assignment
     let message = null;
-    // Where Rspamd replies are shown: the notification area of the message
-    let notificationWindowId = windowId;
-    let notificationTabIndex = tabIndex;
 
     const tabs = await browser.tabs.query({active: true, currentWindow: true});
 
@@ -244,11 +258,6 @@ async function performTrainingAction(buttonId, windowId, tabIndex, selectedActio
         if (!messageList.messages.length) return;
         ids = messageList.messages.map((msg) => msg.id);
         [message] = messageList.messages;
-        if (windowId === "contextMenuPopup") {
-            // The context menu has no window of its own, a reply goes to the tab with the selected messages
-            notificationWindowId = tabs[0].windowId;
-            notificationTabIndex = tabs[0].index;
-        }
 
     // A message pane tab or message display window
     } else {
@@ -274,12 +283,12 @@ async function performTrainingAction(buttonId, windowId, tabIndex, selectedActio
 
     if (["bayes", "fuzzy", "check"].includes(action)) {
         // Rspamd is sent the open message only: its notification area shows the replies of the server
-        if (displayedMessages.get(tab.id) !== message.id) {
+        if (!isOpenMessage(tab, message)) {
             libBackground.displayNotification("spamness.alertText.openMessageOnly");
             return;
         }
 
-        await sendMessageToRspamd(message, buttonId, notificationWindowId, notificationTabIndex, action);
+        await sendMessageToRspamd(message, buttonId, tab, action);
         return;
     }
 
