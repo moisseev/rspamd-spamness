@@ -259,7 +259,7 @@ async function performTrainingAction(buttonId, windowId, tabIndex, selectedActio
     if (windowId === "contextMenuPopup" || (tabs[0]?.mailTab && tabs[0]?.type === "normal")) {
         const messageList = contextMessages ?? await browser.mailTabs.getSelectedMessages();
         if (!messageList.messages.length) return;
-        ids = messageList.messages.map((msg) => msg.id);
+        ids = (await libBackground.getAllMessages(messageList)).map((msg) => msg.id);
         [message] = messageList.messages;
 
     // A message pane tab or message display window

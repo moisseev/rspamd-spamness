@@ -97,6 +97,23 @@ libBackground.displayNotification = function (messageName, string = "", logLevel
     });
 };
 
+/*
+ * All messages of a list of messages. Thunderbird returns a list by pages of 100 messages: the next page is read
+ * with messages.continueList(), and `id` of the list is null after the last one.
+ */
+libBackground.getAllMessages = async function (messageList) {
+    const messages = [...messageList.messages];
+    let page = messageList;
+
+    while (page.id) {
+        // eslint-disable-next-line no-await-in-loop
+        page = await browser.messages.continueList(page.id);
+        messages.push(...page.messages);
+    }
+
+    return messages;
+};
+
 libBackground.getDestination = async function (accountId, folder) {
     const accountKey = accountId + "-account" + folder;
     let folderKey = accountId + "-folder" + folder;
