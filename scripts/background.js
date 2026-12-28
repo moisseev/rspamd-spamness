@@ -57,6 +57,7 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
     }
 
     const hamSpam = (buttonId === "rspamdSpamnessButtonHam") ? "Ham" : "Spam";
+    const trainedAs = browser.i18n.getMessage("spamness.alertText.trainedAs") + hamSpam;
     const headers = new Headers();
 
     if (action === "fuzzy") {
@@ -112,22 +113,20 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
         messageBody = libMimeStrip.stripNonTextBodies(rawText);
     }
 
-    const {windowId, index: tabIndex} = tab;
-
-    function setNotificationAreaValue(messageName, string = "", logLevel = "warn", playSound = true) {
-        const {logMethod, translatedMessage} = libBackground.prepareNotificationDetails(messageName, string, logLevel);
-
-        browser.spamHeaders
-            .setHeaderValue(windowId, tabIndex, "rspamdSpamnessNotificationArea", "headerValue", translatedMessage);
-        browser.spamHeaders
-            .setHeaderValue(windowId, tabIndex, "rspamdSpamnessNotificationArea", "notificationClass", logMethod);
-
-        if (playSound && (messageName || string)) notificationSound.play();
+    // Runs the function for the tab of the message, read anew: it can be moved or closed meanwhile
+    async function withTab(write, onlyIfOpen = true) {
+        const currentTab = await browser.tabs.get(tab.id).catch(() => null);
+        if (currentTab && (!onlyIfOpen || isOpenMessage(tab, message))) write(currentTab);
     }
 
     // Shows a reply of Rspamd in the notification area: only there, and only while the message is open in the tab
-    function showReply(string, logLevel = "warn") {
-        if (isOpenMessage(tab, message)) setNotificationAreaValue(null, string, logLevel);
+    async function showReply(string = "", logLevel = "warn") {
+        const areaId = "rspamdSpamnessNotificationArea";
+        await withTab(({windowId, index}) => {
+            browser.spamHeaders.setHeaderValue(windowId, index, areaId, "headerValue", string);
+            browser.spamHeaders.setHeaderValue(windowId, index, areaId, "notificationClass", logLevel);
+            if (string) notificationSound.play();
+        });
     }
 
     async function sendRequestToRspamd(endpointType) {
@@ -136,25 +135,24 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
                 if (action === "check") {
                     const [messageName, string, logLevel] = await handleResponse(response);
                     if (logLevel === "info") {
-                        showReply(string, logLevel);
+                        await showReply(string, logLevel);
                     } else {
                         libBackground.displayNotification(messageName, string, logLevel);
                     }
                 } else if (action === "fuzzy") {
-                    showReply("Fuzzy: " + browser.i18n.getMessage("spamness.alertText.trainedAs") + hamSpam, "info");
+                    await showReply("Fuzzy: " + trainedAs, "info");
                 }
             } else if (action !== "bayes") {
-                showReply(await libBackground.describeResponse(response), "log");
+                await showReply(await libBackground.describeResponse(response), "log");
             }
         }
 
-        // The spinner is shown in the notification area, while the message is open in the tab
         const shown = isOpenMessage(tab, message);
-        if (shown) {
-            browser.spamHeaders.setHeaderHidden(windowId, tabIndex, "expandedRspamdSpamnessRow", false);
+        await withTab(({windowId, index}) => {
+            browser.spamHeaders.setHeaderHidden(windowId, index, "expandedRspamdSpamnessRow", false);
             browser.spamHeaders
-                .setHeaderValue(windowId, tabIndex, "in-progress-spinner", "classListRemove", "spinner-hidden");
-        }
+                .setHeaderValue(windowId, index, "in-progress-spinner", "classListRemove", "spinner-hidden");
+        });
 
         const serverUrl = libBackground.buildUrl(localStorage.serverBaseUrl, endpoint[endpointType]);
         try {
@@ -169,18 +167,21 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
 
             return response;
         } catch (error) {
-            if (isOpenMessage(tab, message)) setNotificationAreaValue();
+            await showReply();
             libBackground.displayNotification("spamness.alertText.failedToSendRequestToRspamd", error.message);
             return null;
         } finally {
+            // The header of the tab is the same with another message: the spinner is hidden in it anyway
             if (shown) {
-                browser.spamHeaders
-                    .setHeaderValue(windowId, tabIndex, "in-progress-spinner", "classListAdd", "spinner-hidden");
+                await withTab(({windowId, index}) => {
+                    browser.spamHeaders
+                        .setHeaderValue(windowId, index, "in-progress-spinner", "classListAdd", "spinner-hidden");
+                }, false);
             }
         }
     }
 
-    if (isOpenMessage(tab, message)) setNotificationAreaValue();
+    await showReply();
 
     if (action === "bayes") {
         const bayesRequestSequence = ["check", "bayes", "check"];
@@ -195,16 +196,18 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
             if (!response) break;
             if (response.status === 200) {
                 if (endpointType === "bayes") {
-                    msg += browser.i18n.getMessage("spamness.alertText.trainedAs") + hamSpam + " 🡆 ";
+                    msg += trainedAs + " 🡆 ";
                 } else {
                     // eslint-disable-next-line no-await-in-loop
                     msg += (await handleResponse(response))[1] + (index < bayesRequestSequence.length - 1 ? " 🡆 " : "");
                 }
-                showReply(msg, "info");
+                // eslint-disable-next-line no-await-in-loop
+                await showReply(msg, "info");
             } else {
                 // eslint-disable-next-line no-await-in-loop
                 msg += await libBackground.describeResponse(response);
-                showReply(msg, "log");
+                // eslint-disable-next-line no-await-in-loop
+                await showReply(msg, "log");
                 break;
             }
         }
@@ -440,6 +443,8 @@ browser.messageDisplay.onMessageDisplayed.addListener((tab, message) => {
         if (headers) await messageHeader.displayHeaders(false, tab, message, headers);
     }).catch((e) => libBackground.error(e));
 });
+
+browser.tabs.onRemoved.addListener((tabId) => displayedMessages.delete(tabId));
 
 browser.runtime.onMessage.addListener(function handleMessage(request, sender, sendResponse) {
     switch (request.method) {
