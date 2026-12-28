@@ -130,7 +130,7 @@ async function sendMessageToRspamd(message, buttonId, windowId, tabIndex, action
                     );
                 }
             } else if (action !== "bayes") {
-                setNotificationAreaValue(null, `Status: ${response.status}\n${response.statusText}`, "log");
+                setNotificationAreaValue(null, await libBackground.describeResponse(response), "log");
             }
         }
 
@@ -146,16 +146,8 @@ async function sendMessageToRspamd(message, buttonId, windowId, tabIndex, action
                 method: "POST",
             });
 
-            if (
-                response.ok ||
-                // This response is not actually an error.
-                (action === "fuzzy" &&
-                response.status === 404 && response.statusText.startsWith("No content to generate fuzzy"))
-            ) {
-                await displayResponseNotification(response);
-            } else {
-                libBackground.displayNotification(null, `Status: ${response.status}\n${response.statusText}`);
-            }
+            // Every reply of the server goes to the notification area, not to a system notification
+            await displayResponseNotification(response);
 
             return response;
         } catch (error) {
@@ -187,7 +179,8 @@ async function sendMessageToRspamd(message, buttonId, windowId, tabIndex, action
                 }
                 setNotificationAreaValue(null, msg, "info");
             } else {
-                msg += `Status: ${response.status}\n${response.statusText}`;
+                // eslint-disable-next-line no-await-in-loop
+                msg += await libBackground.describeResponse(response);
                 setNotificationAreaValue(null, msg, "log");
                 break;
             }

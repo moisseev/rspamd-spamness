@@ -43,6 +43,28 @@ libBackground.buildUrl = function (baseUrl, path) {
     return new URL(`${normalizedBase}${path}`);
 };
 
+/*
+ * Text of a reply of Rspamd that is not a success: the status, the `error` field of the body or the
+ * reason phrase, then the `hint` that tells what to do. Reads the body of the reply.
+ */
+libBackground.describeResponse = async function (response, label = "Status: ") {
+    let body = null;
+
+    try {
+        body = await response.json();
+    } catch {
+        // No body (a refused learning on Rspamd before 4.3.5) or not JSON: the reason phrase is used
+    }
+
+    // Rspamd 4.3.5 cuts the reason phrase at 1024 bytes and replaces control characters in it
+    const text = String(body?.error || response.statusText)
+        .replace(/[\p{Cc}]/gu, " ")
+        .slice(0, 1024);
+
+    // Whitespace does not break lines in the notification area, so the hint needs a visible separator
+    return `${label}${response.status}\n${text}` + (body?.hint ? ` — ${body.hint}` : "");
+};
+
 libBackground.prepareNotificationDetails = function (messageName, string = "", logLevel = "warn") {
     const useStringOnly = !messageName || messageName.trim() === "";
     const translatedMessage = useStringOnly

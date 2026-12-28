@@ -285,9 +285,12 @@ async function checkServerStatus() {
                 `${pingResponse.status} ${pingResponse.statusText}`
             );
         } else {
+            const headers = new Headers();
+            // Rspamd 4.3.5 takes an empty Password header for a wrong password
+            if (serverPassword) headers.append("Password", serverPassword);
             const statResponse = await fetch(
                 libBackground.buildUrl(serverBaseUrl, "/stat"),
-                {headers: {Password: serverPassword}, signal}
+                {headers, signal}
             );
             if (statResponse.ok) {
                 const statData = await statResponse.json();
@@ -299,7 +302,7 @@ async function checkServerStatus() {
             } else {
                 updateStatusMessage(
                     "spamnessOptions.statusMessage.serverStatus",
-                    `${statResponse.status} ${statResponse.statusText}`
+                    await libBackground.describeResponse(statResponse, "")
                 );
             }
         }

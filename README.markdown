@@ -109,6 +109,8 @@ The add-on supports direct training of Rspamd via its HTTP API. This integration
 
 **Note:** Ensure that you have at least one server configured in the `neighbours` section of the Rspamd options to prevent CORS errors.
 
+**Note:** Since Rspamd 4.3.5, the controller requires a password for requests from the add-on. Thunderbird sends them with an `Origin: moz-extension://<uuid>` header, so password-less access from `secure_ip` is refused with `401 Unauthorized` and a hint in the notification area. Do not set `allowed_origins` on the server to a list of sites: a `moz-extension://` origin cannot be listed, and the add-on gets a network error.
+
 ### Actions
 
 Each training button in the add-on features a dropdown menu with actions such as `move`, `copy`, `bayes`, `fuzzy`, and `check`. You can configure these actions as default actions for the buttons in the add-on preferences. Clicking a button will execute the default action you have set.
