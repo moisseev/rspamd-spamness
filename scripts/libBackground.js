@@ -56,13 +56,19 @@ libBackground.describeResponse = async function (response, label = "Status: ") {
         // No body (a refused learning on Rspamd before 4.3.5) or not JSON: the reason phrase is used
     }
 
-    // Rspamd 4.3.5 cuts the reason phrase at 1024 bytes and replaces control characters in it
-    const text = String(body?.error || response.statusText)
-        .replace(/[\p{Cc}]/gu, " ")
-        .slice(0, 1024);
+    // Rspamd 4.3.5 replaces control characters in the reason phrase
+    const text = String(body?.error || response.statusText).replace(/[\p{Cc}]/gu, " ");
+
+    /*
+     * The text is limited to 1024 characters, as the reason phrase by Rspamd 4.3.5. A long text starts with
+     * a message ID usually, and the reason is at its end, which is kept too.
+     */
+    const shortText = (text.length <= 1024)
+        ? text
+        : `${text.slice(0, 511)}…${text.slice(-512)}`;
 
     // Whitespace does not break lines in the notification area, so the hint needs a visible separator
-    return `${label}${response.status}\n${text}` + (body?.hint ? ` — ${body.hint}` : "");
+    return `${label}${response.status}\n${shortText}` + (body?.hint ? ` — ${body.hint}` : "");
 };
 
 libBackground.prepareNotificationDetails = function (messageName, string = "", logLevel = "warn") {
