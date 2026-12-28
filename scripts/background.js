@@ -191,41 +191,54 @@ async function sendMessageToRspamd(message, buttonId, windowId, tabIndex, action
 }
 
 async function moveMessage(buttonId, windowId, tabIndex, selectedAction) {
-    // eslint-disable-next-line no-useless-assignment
-    let ids = [];
-    // eslint-disable-next-line no-useless-assignment
-    let message = null;
-
+    // An exception has no place in the notification area of a message, so it is a system notification
     try {
-        const tabs = await browser.tabs.query({active: true, currentWindow: true});
-
-        // Defensive check (unlikely but safe)
-        if (!tabs?.length) {
-            libBackground.displayNotification("spamness.alertText.noActiveTab");
-            return;
-        }
-
-        // A Thunderbird 3-pane tab or context menu
-        if (windowId === "contextMenuPopup" || (tabs[0]?.mailTab && tabs[0]?.type === "normal")) {
-            const messageList = await browser.mailTabs.getSelectedMessages();
-            if (!messageList.messages.length) return;
-            ids = messageList.messages.map((msg) => msg.id);
-            [message] = messageList.messages;
-
-        // A message pane tab or message display window
-        } else {
-            const window = await browser.windows.get(windowId, {populate: true});
-            const tabId = (window.type === "messageDisplay") ? window.tabs[tabIndex]?.id : tabs[0]?.id;
-            message = await browser.messageDisplay.getDisplayedMessage(tabId);
-            ids = [message.id];
-        }
+        await performTrainingAction(buttonId, windowId, tabIndex, selectedAction);
     } catch (error) {
         libBackground.error(error);
         libBackground.displayNotification(
             "spamness.alertText.failedToProcessMessage",
             error.message
         );
+    }
+}
+
+// Moves or copies the message to a training folder, or sends it to Rspamd
+async function performTrainingAction(buttonId, windowId, tabIndex, selectedAction) {
+    // eslint-disable-next-line no-useless-assignment
+    let ids = [];
+    // eslint-disable-next-line no-useless-assignment
+    let message = null;
+    // Where Rspamd replies are shown: the notification area of the message
+    let notificationWindowId = windowId;
+    let notificationTabIndex = tabIndex;
+
+    const tabs = await browser.tabs.query({active: true, currentWindow: true});
+
+    // Defensive check (unlikely but safe)
+    if (!tabs?.length) {
+        libBackground.displayNotification("spamness.alertText.noActiveTab");
         return;
+    }
+
+    // A Thunderbird 3-pane tab or context menu
+    if (windowId === "contextMenuPopup" || (tabs[0]?.mailTab && tabs[0]?.type === "normal")) {
+        const messageList = await browser.mailTabs.getSelectedMessages();
+        if (!messageList.messages.length) return;
+        ids = messageList.messages.map((msg) => msg.id);
+        [message] = messageList.messages;
+        if (windowId === "contextMenuPopup") {
+            // The context menu has no window of its own, a reply goes to the tab with the selected messages
+            notificationWindowId = tabs[0].windowId;
+            notificationTabIndex = tabs[0].index;
+        }
+
+    // A message pane tab or message display window
+    } else {
+        const window = await browser.windows.get(windowId, {populate: true});
+        const tabId = (window.type === "messageDisplay") ? window.tabs[tabIndex]?.id : tabs[0]?.id;
+        message = await browser.messageDisplay.getDisplayedMessage(tabId);
+        ids = [message.id];
     }
 
     async function getDefaultAction() {
@@ -243,7 +256,7 @@ async function moveMessage(buttonId, windowId, tabIndex, selectedAction) {
     const action = selectedAction ?? await getDefaultAction();
 
     if (["bayes", "fuzzy", "check"].includes(action)) {
-        await sendMessageToRspamd(message, buttonId, windowId, tabIndex, action);
+        await sendMessageToRspamd(message, buttonId, notificationWindowId, notificationTabIndex, action);
         return;
     }
 
