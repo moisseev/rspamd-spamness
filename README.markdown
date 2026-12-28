@@ -116,7 +116,7 @@ The add-on supports direct training of Rspamd via its HTTP API. This integration
 Each training button in the add-on features a dropdown menu with actions such as `move`, `copy`, `bayes`, `fuzzy`, and `check`. You can configure these actions as default actions for the buttons in the add-on preferences. Clicking a button will execute the default action you have set.
 
 - **Move and Copy:** Utilize the training folders you've specified. From the context menu of the message list, they act on the message under the pointer, as the context menu of Thunderbird does.
-- **Bayes, Fuzzy, and Check:** Use the Rspamd HTTP API to perform various tasks. They are performed for the open message only, as its header shows the replies of the server. From the context menu of the message list, they are refused, if the message under the pointer is not open.
+- **Bayes, Fuzzy, and Check:** Use the Rspamd HTTP API to perform various tasks. They are performed for the open message only, as its header shows the replies of the server, and only while it is selected alone. From the context menu of the message list, they are refused, if the message under the pointer is not open or is selected together with other messages.
 
 The `bayes` action performs the following sequentially: scans the message, trains the Bayesian classifier, and rescans the message, dynamically updating the notification with responses from the Rspamd server. A reply is shown while the message is open only: if another message is selected before Rspamd replies, the training is performed, but its result is not shown and the message is not rescanned.
 

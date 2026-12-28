@@ -282,8 +282,8 @@ async function performTrainingAction(buttonId, windowId, tabIndex, selectedActio
     const action = selectedAction ?? await getDefaultAction();
 
     if (["bayes", "fuzzy", "check"].includes(action)) {
-        // Rspamd is sent the open message only: its notification area shows the replies of the server
-        if (!isOpenMessage(tab, message)) {
+        // Rspamd is sent the open message alone: not every change of the selection is reported (a collapsed thread)
+        if (ids.length !== 1 || !isOpenMessage(tab, message)) {
             libBackground.displayNotification("spamness.alertText.openMessageOnly");
             return;
         }
@@ -416,8 +416,8 @@ browser.storage.local.get(libBackground.defaultOptions.keys).then((localStorage)
 browser.mailTabs.onSelectedMessagesChanged.addListener((tab, selectedMessages) => {
     const [selectedMessage] = selectedMessages.messages;
 
-    // The same message was reselected (e.g. after column sorting)
-    if (selectedMessage?.id === displayedMessages.get(tab.id)) return;
+    // The displayed message was reselected alone (e.g. after column sorting)
+    if (selectedMessages.messages.length === 1 && selectedMessage.id === displayedMessages.get(tab.id)) return;
 
     // The selected message is displayed, when it is loaded: until then the headers of the previous one are shown
     displayedMessages.delete(tab.id);
