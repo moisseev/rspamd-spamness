@@ -11,9 +11,18 @@ notificationSound.volume = 0.3;
  */
 const displayedMessages = new Map();
 
-// Whether the message is open in the tab: it is displayed there and is not replaced by another selected one
-function isOpenMessage(tab, message) {
-    return displayedMessages.get(tab.id) === message.id;
+/*
+ * Whether the message is open in the tab: it is displayed there and selected alone. The selection is read from
+ * Thunderbird every time, as not every change of it is reported to the add-on (e.g. a collapsed thread). A message
+ * tab or window shows one message and has no selection.
+ */
+async function isOpenMessage(tab, message) {
+    if (displayedMessages.get(tab.id) !== message.id) return false;
+    if (!tab.mailTab) return true;
+
+    // A list, which cannot be read, means that nothing is selected in the tab any more
+    const messageList = await browser.mailTabs.getSelectedMessages(tab.id).catch(() => null);
+    return messageList?.messages.length === 1 && messageList.messages[0].id === message.id;
 }
 
 function disableSymGroupingMenuitem(group) {
@@ -116,7 +125,10 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
     // Runs the function for the tab of the message, read anew: it can be moved or closed meanwhile
     async function withTab(write, onlyIfOpen = true) {
         const currentTab = await browser.tabs.get(tab.id).catch(() => null);
-        if (currentTab && (!onlyIfOpen || isOpenMessage(tab, message))) write(currentTab);
+        if (!currentTab || (onlyIfOpen && !(await isOpenMessage(tab, message)))) return false;
+
+        write(currentTab);
+        return true;
     }
 
     // Shows a reply of Rspamd in the notification area: only there, and only while the message is open in the tab
@@ -147,8 +159,7 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
             }
         }
 
-        const shown = isOpenMessage(tab, message);
-        await withTab(({windowId, index}) => {
+        const shown = await withTab(({windowId, index}) => {
             browser.spamHeaders.setHeaderHidden(windowId, index, "expandedRspamdSpamnessRow", false);
             browser.spamHeaders
                 .setHeaderValue(windowId, index, "in-progress-spinner", "classListRemove", "spinner-hidden");
@@ -189,7 +200,8 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
 
         for (const [index, endpointType] of bayesRequestSequence.entries()) {
             // The scan after the training only shows its result: it is not needed, if the message is not open
-            if (index === bayesRequestSequence.length - 1 && !isOpenMessage(tab, message)) break;
+            // eslint-disable-next-line no-await-in-loop
+            if (index === bayesRequestSequence.length - 1 && !(await isOpenMessage(tab, message))) break;
 
             // eslint-disable-next-line no-await-in-loop
             const response = await sendRequestToRspamd(endpointType);
@@ -285,8 +297,8 @@ async function performTrainingAction(buttonId, windowId, tabIndex, selectedActio
     const action = selectedAction ?? await getDefaultAction();
 
     if (["bayes", "fuzzy", "check"].includes(action)) {
-        // Rspamd is sent the open message alone: not every change of the selection is reported (a collapsed thread)
-        if (ids.length !== 1 || !isOpenMessage(tab, message)) {
+        // Rspamd is sent the open message only: its notification area shows the replies of the server
+        if (!(await isOpenMessage(tab, message))) {
             libBackground.displayNotification("spamness.alertText.openMessageOnly");
             return;
         }

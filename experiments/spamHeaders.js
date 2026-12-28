@@ -335,6 +335,10 @@ var spamHeaders = class extends ExtensionCommon.ExtensionAPI {
                     if (!document) return;
 
                     const element = document.getElementById(elementId);
+
+                    // The header of the add-on is gone: a summary of several messages is shown instead of a message
+                    if (!element) return;
+
                     if (prop === "src") {
                         element[prop] = extension.rootURI.resolve(value);
                     } else if (prop === "notificationClass") {
