@@ -55,6 +55,9 @@
     "spamness.alertText.trainingAborted": {
         "message": "Training aborted."
     },
+    "spamness.alertText.openMessageOnly": {
+        "message": "Only the open message can be sent to Rspamd."
+    },
     "spamness.alertText.trainedAs": {
         "message": "Trained as "
     },

@@ -45,6 +45,9 @@
     "spamness.alertText.trainingAborted": {
         "message": "Обучение прервано."
     },
+    "spamness.alertText.openMessageOnly": {
+        "message": "В Rspamd можно отправить только открытое сообщение."
+    },
     "spamness.alertText.trainedAs": {
         "message": "Обучено как "
     },

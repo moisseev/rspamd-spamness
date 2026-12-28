@@ -5,6 +5,12 @@
 const notificationSound = new Audio("sounds/notification.mp3");
 notificationSound.volume = 0.3;
 
+/*
+ * Messages displayed in tabs. A message is sent to Rspamd only, while it is displayed in the tab: the replies
+ * of the server are shown in the notification area of its header.
+ */
+const displayedMessages = new Map();
+
 function disableSymGroupingMenuitem(group) {
     browser.menus.update("rspamdSpamnessSymbolPopupGroup", {enabled: !group});
     browser.menus.update("rspamdSpamnessSymbolPopupUngroup", {enabled: group});
@@ -190,10 +196,10 @@ async function sendMessageToRspamd(message, buttonId, windowId, tabIndex, action
     }
 }
 
-async function moveMessage(buttonId, windowId, tabIndex, selectedAction) {
+async function moveMessage(buttonId, windowId, tabIndex, selectedAction, contextMessages) {
     // An exception has no place in the notification area of a message, so it is a system notification
     try {
-        await performTrainingAction(buttonId, windowId, tabIndex, selectedAction);
+        await performTrainingAction(buttonId, windowId, tabIndex, selectedAction, contextMessages);
     } catch (error) {
         libBackground.error(error);
         libBackground.displayNotification(
@@ -203,8 +209,16 @@ async function moveMessage(buttonId, windowId, tabIndex, selectedAction) {
     }
 }
 
+/*
+ * The context menu of the message list acts on the message under the cursor, which may be not selected:
+ * these messages are passed by the menus API, not selected with mailTabs.getSelectedMessages().
+ */
+function moveMessageFromContextMenu(buttonId, info) {
+    return moveMessage(buttonId, "contextMenuPopup", null, null, info.selectedMessages);
+}
+
 // Moves or copies the message to a training folder, or sends it to Rspamd
-async function performTrainingAction(buttonId, windowId, tabIndex, selectedAction) {
+async function performTrainingAction(buttonId, windowId, tabIndex, selectedAction, contextMessages) {
     // eslint-disable-next-line no-useless-assignment
     let ids = [];
     // eslint-disable-next-line no-useless-assignment
@@ -221,9 +235,12 @@ async function performTrainingAction(buttonId, windowId, tabIndex, selectedActio
         return;
     }
 
+    // The tab of the message
+    let [tab] = tabs;
+
     // A Thunderbird 3-pane tab or context menu
     if (windowId === "contextMenuPopup" || (tabs[0]?.mailTab && tabs[0]?.type === "normal")) {
-        const messageList = await browser.mailTabs.getSelectedMessages();
+        const messageList = contextMessages ?? await browser.mailTabs.getSelectedMessages();
         if (!messageList.messages.length) return;
         ids = messageList.messages.map((msg) => msg.id);
         [message] = messageList.messages;
@@ -236,8 +253,8 @@ async function performTrainingAction(buttonId, windowId, tabIndex, selectedActio
     // A message pane tab or message display window
     } else {
         const window = await browser.windows.get(windowId, {populate: true});
-        const tabId = (window.type === "messageDisplay") ? window.tabs[tabIndex]?.id : tabs[0]?.id;
-        message = await browser.messageDisplay.getDisplayedMessage(tabId);
+        tab = (window.type === "messageDisplay") ? window.tabs[tabIndex] : tabs[0];
+        message = await browser.messageDisplay.getDisplayedMessage(tab.id);
         ids = [message.id];
     }
 
@@ -256,6 +273,12 @@ async function performTrainingAction(buttonId, windowId, tabIndex, selectedActio
     const action = selectedAction ?? await getDefaultAction();
 
     if (["bayes", "fuzzy", "check"].includes(action)) {
+        // Rspamd is sent the open message only: its notification area shows the replies of the server
+        if (displayedMessages.get(tab.id) !== message.id) {
+            libBackground.displayNotification("spamness.alertText.openMessageOnly");
+            return;
+        }
+
         await sendMessageToRspamd(message, buttonId, notificationWindowId, notificationTabIndex, action);
         return;
     }
@@ -335,6 +358,7 @@ function initMessageHeader(justAddButtons) {
                     } else {
                         tabPromises.push(browser.messageDisplay.getDisplayedMessage(tab.id).then((message) => {
                             if (!message) return null;
+                            displayedMessages.set(tab.id, message.id);
                             addControlsToWindow(tab.windowId, tab.index);
                             return browser.messages.getFull(message.id).then(async (messagepart) => {
                                 if (messagepart?.headers) {
@@ -380,12 +404,16 @@ browser.storage.local.get(libBackground.defaultOptions.keys).then((localStorage)
     disableSymOrderMenuitem(localStorage["headers-symbols_order"]);
 });
 
-let lastDisplayedMessageId = null;
-
 browser.mailTabs.onSelectedMessagesChanged.addListener((tab, selectedMessages) => {
-    if (selectedMessages.messages.length !== 1) return;
+    const [selectedMessage] = selectedMessages.messages;
+
     // The same message was reselected (e.g. after column sorting)
-    if (selectedMessages.messages[0].id === lastDisplayedMessageId) return;
+    if (selectedMessage?.id === displayedMessages.get(tab.id)) return;
+
+    // The selected message is displayed, when it is loaded: until then the headers of the previous one are shown
+    displayedMessages.delete(tab.id);
+    if (!selectedMessage) return;
+
     // Hide headers until message is loaded
     ["expandedRspamdSpamnessRow", "expandedRspamdSpamnessRulesRow"].forEach(function (id) {
         browser.spamHeaders.setHeaderHidden(tab.windowId, tab.index, id, true);
@@ -395,9 +423,9 @@ browser.mailTabs.onSelectedMessagesChanged.addListener((tab, selectedMessages) =
 initMessageHeader();
 
 browser.messageDisplay.onMessageDisplayed.addListener((tab, message) => {
+    displayedMessages.set(tab.id, message.id);
     addControlsToWindow(tab.windowId, tab.index);
 
-    lastDisplayedMessageId = message.id;
     browser.messages.getFull(message.id).then(async (messagepart) => {
         const {headers} = messagepart;
         if (headers) await messageHeader.displayHeaders(false, tab, message, headers);
@@ -527,13 +555,13 @@ async function addControlsToWindow(windowId, tabIndex) {
     appendMenuitem(
         "rspamdSpamnessSymbolTrainHam",
         "spamness.buttonTrainHam.label",
-        () => moveMessage("rspamdSpamnessButtonHam", "contextMenuPopup"),
+        (info) => moveMessageFromContextMenu("rspamdSpamnessButtonHam", info),
         {16: "images/arrow-down.svg"}
     );
     appendMenuitem(
         "rspamdSpamnessSymbolTrainSpam",
         "spamness.buttonTrainSpam.label",
-        () => moveMessage("rspamdSpamnessButtonSpam", "contextMenuPopup"),
+        (info) => moveMessageFromContextMenu("rspamdSpamnessButtonSpam", info),
         {16: "images/arrow-up.svg"}
     );
     menuseparator();
