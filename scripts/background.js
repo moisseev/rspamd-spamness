@@ -161,10 +161,13 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
      * Shows a reply of Rspamd in the notification area: only there, and only while the message is open in the
      * tab. The experiment checks, whether the message is displayed there, at the very moment of writing: the
      * add-on learns of another message displayed in the tab only after a pause. The sound follows a written reply.
+     * The tab is passed by its id: the experiment finds it, wherever it is moved to meanwhile.
      */
     async function showReply(string = "", logLevel = "warn") {
-        const written = await withTab(({windowId, index}) => browser.spamHeaders
-            .showNotification(windowId, index, message.id, string, logLevel).catch(() => false));
+        if (!(await isOpenMessage(tab, message))) return;
+
+        const written = await browser.spamHeaders
+            .showNotification(tab.id, message.id, string, logLevel).catch(() => false);
         if (written && string) notificationSound.play();
     }
 

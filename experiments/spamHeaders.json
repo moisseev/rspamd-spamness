@@ -69,16 +69,12 @@
       },
       {
         "name": "showNotification",
-        "description": "Show a reply in the notification area of the message, if the message is displayed in the tab, and return whether it is shown",
+        "description": "Show a reply in the notification area of the message, if the message is displayed in the tab with this id, and return whether it is shown",
         "async": true,
         "type": "function",
         "parameters": [
           {
-            "name": "windowId",
-            "type": "integer"
-          },
-          {
-            "name": "tabIndex",
+            "name": "tabId",
             "type": "integer"
           },
           {

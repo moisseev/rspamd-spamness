@@ -240,14 +240,12 @@ var spamHeaders = class extends ExtensionCommon.ExtensionAPI {
         }
 
         /*
-         * Whether the message is displayed in the tab at this very moment. The add-on cannot know that for sure: it
-         * learns of another message, displayed in the tab, only after a pause. Not checked before Thunderbird 111.
+         * Whether the message is displayed in the content window of the tab at this very moment. The add-on cannot
+         * know that for sure: it learns of another message, displayed in the tab, only after a pause. Not checked
+         * before Thunderbird 111.
          */
-        function isMessageDisplayed(windowId, tabIndex, messageId) {
+        function isMessageDisplayed(contentWindow, messageId) {
             if (majorVersion < 111) return true;
-
-            const window = Services.wm.getOuterWindowWithId(windowId);
-            const contentWindow = libExperiments.getContentWindow(window, tabIndex);
 
             return extension.messageManager.convert(contentWindow.gMessage)?.id === messageId;
         }
@@ -387,12 +385,19 @@ var spamHeaders = class extends ExtensionCommon.ExtensionAPI {
 
                 /*
                  * Shows a reply in the notification area and returns, whether it is shown: only, while the message
-                 * is displayed in the tab at this very moment (see isMessageDisplayed).
+                 * is displayed in the tab at this very moment (see isMessageDisplayed). The tab is found here by its
+                 * id: the window and the position, known to the add-on, can be outdated, when the call comes.
                  */
-                showNotification(windowId, tabIndex, messageId, value, className) {
+                showNotification(tabId, messageId, value, className) {
                     const areaId = "rspamdSpamnessNotificationArea";
-                    const element = libExperiments.getDocumentByTabIndex(windowId, tabIndex)?.getElementById(areaId);
-                    if (!element || !isMessageDisplayed(windowId, tabIndex, messageId)) return false;
+
+                    // A closed tab is not found: the tracker throws for an unknown id without a default value
+                    const tab = extension.tabManager.get(tabId, null);
+                    if (!tab) return false;
+
+                    const contentWindow = libExperiments.getContentWindow(tab.window, tab.index);
+                    const element = contentWindow.document.getElementById(areaId);
+                    if (!element || !isMessageDisplayed(contentWindow, messageId)) return false;
 
                     setElementValue(element, areaId, "headerValue", value);
                     setElementValue(element, areaId, "notificationClass", className);
