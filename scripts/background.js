@@ -267,14 +267,14 @@ async function performTrainingAction(buttonId, windowId, tabIndex, selectedActio
     // The tab of the message
     let [tab] = tabs;
 
-    // A Thunderbird 3-pane tab or context menu
-    if (windowId === "contextMenuPopup" || (tabs[0]?.mailTab && tabs[0]?.type === "normal")) {
+    // The context menu of the message list
+    if (windowId === "contextMenuPopup") {
         const messageList = contextMessages ?? await browser.mailTabs.getSelectedMessages();
         if (!messageList.messages.length) return;
         ids = (await libBackground.getAllMessages(messageList)).map((msg) => msg.id);
         [message] = messageList.messages;
 
-    // A message pane tab or message display window
+    // A training button: the message displayed in the tab or window of the button
     } else {
         const window = await browser.windows.get(windowId, {populate: true});
         tab = (window.type === "messageDisplay") ? window.tabs[tabIndex] : tabs[0];
