@@ -13,16 +13,19 @@ const displayedMessages = new Map();
 
 /*
  * Whether the message is open in the tab: it is displayed there and selected alone. The selection is read from
- * Thunderbird every time, as not every change of it is reported to the add-on (e.g. a collapsed thread). A message
- * tab or window shows one message and has no selection.
+ * Thunderbird every time, as not every change of it is reported to the add-on (e.g. a collapsed thread). The
+ * message can be replaced in the tab meanwhile: whether it is displayed is checked once more after the reading.
+ * A message tab or window shows one message and has no selection.
  */
-function isOpenMessage(tab, message) {
-    return displayedMessages.get(tab.id) === message.id && isSelectedAlone(tab, message);
+async function isOpenMessage(tab, message) {
+    if (displayedMessages.get(tab.id) !== message.id) return false;
+    return (await isSelectedAlone(tab, message)) && displayedMessages.get(tab.id) === message.id;
 }
 
 /*
  * Whether the message is selected alone in the tab. The selection is read asynchronously: its list can be outdated,
- * when it is returned, so whether the message is displayed is checked once more after the reading (see withTab).
+ * when it is returned, so whether the message is displayed is checked once more after the reading by the callers
+ * (isOpenMessage, withTab).
  */
 async function isSelectedAlone(tab, message) {
     if (!tab.mailTab) return true;
