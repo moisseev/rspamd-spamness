@@ -239,6 +239,49 @@ var spamHeaders = class extends ExtensionCommon.ExtensionAPI {
             if (majorVersion < 100) document.getElementById("expandedHeaderView").removeAttribute("height");
         }
 
+        /*
+         * Whether the message is displayed in the tab at this very moment. The add-on cannot know that for sure: it
+         * learns of another message, displayed in the tab, only after a pause. Not checked before Thunderbird 111.
+         */
+        function isMessageDisplayed(windowId, tabIndex, messageId) {
+            if (majorVersion < 111) return true;
+
+            const window = Services.wm.getOuterWindowWithId(windowId);
+            const contentWindow = libExperiments.getContentWindow(window, tabIndex);
+
+            return extension.messageManager.convert(contentWindow.gMessage)?.id === messageId;
+        }
+
+        // Writes a property of an element of the header of the add-on
+        function setElementValue(element, elementId, prop, value) {
+            if (prop === "src") {
+                element[prop] = extension.rootURI.resolve(value);
+            } else if (prop === "notificationClass") {
+                if (elementId === "rspamdSpamnessNotificationArea") {
+                    const validLogLevels = ["log", "info", "warn", "error"];
+                    validLogLevels.forEach((level) => element.classList.remove(level));
+                    element.classList.add(value.toLowerCase());
+                }
+            } else if (prop === "classListAdd") {
+                element.classList.add(value);
+            } else if (prop === "classListRemove") {
+                element.classList.remove(value);
+            } else {
+                element.textContent = value;
+
+                if (elementId === "rspamdSpamnessActionHeader") {
+                    element.style["background-color"] =
+                        ["no action", "rewrite subject", "add header"].includes(value)
+                            ? "var(--" + value.replace(/\s/g, "-") + ")"
+                            : null;
+                }
+
+                // Hide notification area border if content is empty.
+                if (elementId === "rspamdSpamnessNotificationArea")
+                    element.classList.toggle("hidden", !value.trim());
+            }
+        }
+
         context.callOnClose(this);
         return {
             spamHeaders: {
@@ -339,32 +382,21 @@ var spamHeaders = class extends ExtensionCommon.ExtensionAPI {
                     // The header of the add-on is gone: a summary of several messages is shown instead of a message
                     if (!element) return;
 
-                    if (prop === "src") {
-                        element[prop] = extension.rootURI.resolve(value);
-                    } else if (prop === "notificationClass") {
-                        if (elementId === "rspamdSpamnessNotificationArea") {
-                            const validLogLevels = ["log", "info", "warn", "error"];
-                            validLogLevels.forEach((level) => element.classList.remove(level));
-                            element.classList.add(value.toLowerCase());
-                        }
-                    } else if (prop === "classListAdd") {
-                        element.classList.add(value);
-                    } else if (prop === "classListRemove") {
-                        element.classList.remove(value);
-                    } else {
-                        element.textContent = value;
+                    setElementValue(element, elementId, prop, value);
+                },
 
-                        if (elementId === "rspamdSpamnessActionHeader") {
-                            element.style["background-color"] =
-                                ["no action", "rewrite subject", "add header"].includes(value)
-                                    ? "var(--" + value.replace(/\s/g, "-") + ")"
-                                    : null;
-                        }
+                /*
+                 * Shows a reply in the notification area and returns, whether it is shown: only, while the message
+                 * is displayed in the tab at this very moment (see isMessageDisplayed).
+                 */
+                showNotification(windowId, tabIndex, messageId, value, className) {
+                    const areaId = "rspamdSpamnessNotificationArea";
+                    const element = libExperiments.getDocumentByTabIndex(windowId, tabIndex)?.getElementById(areaId);
+                    if (!element || !isMessageDisplayed(windowId, tabIndex, messageId)) return false;
 
-                        // Hide notification area border if content is empty.
-                        if (elementId === "rspamdSpamnessNotificationArea")
-                            element.classList.toggle("hidden", !value.trim());
-                    }
+                    setElementValue(element, areaId, "headerValue", value);
+                    setElementValue(element, areaId, "notificationClass", className);
+                    return true;
                 },
             },
         };

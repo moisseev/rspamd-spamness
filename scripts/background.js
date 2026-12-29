@@ -55,6 +55,15 @@ function sortSymbols(order) {
     messageHeader.updateHeaders();
 }
 
+/*
+ * Hides the spinner of a request in the header of the tab. The header stays the same, when another message is
+ * displayed in the tab: the spinner is hidden there at once then, not only at the end of the request.
+ */
+function hideSpinner(tab) {
+    browser.spamHeaders
+        .setHeaderValue(tab.windowId, tab.index, "in-progress-spinner", "classListAdd", "spinner-hidden");
+}
+
 async function sendMessageToRspamd(message, buttonId, tab, action) {
     const localStorage = await browser.storage.local.get([
         "bayes-stripNonTextBodies",
@@ -134,25 +143,26 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
     /*
      * Runs the function for the tab of the message, read anew: it can be moved or closed meanwhile. The tab is read
      * after the selection, right before the function: its position can change during the reading. Whether the
-     * message is displayed is checked last, when nothing is awaited any more.
+     * message is displayed is checked last, when nothing is awaited any more. Returns false, if the function was
+     * not run, and what it returned otherwise (true, if it returned nothing).
      */
     async function withTab(write, onlyIfOpen = true) {
         if (onlyIfOpen && !(await isSelectedAlone(tab, message))) return false;
         const currentTab = await browser.tabs.get(tab.id).catch(() => null);
         if (!currentTab || (onlyIfOpen && displayedMessages.get(tab.id) !== message.id)) return false;
 
-        write(currentTab);
-        return true;
+        return write(currentTab) ?? true;
     }
 
-    // Shows a reply of Rspamd in the notification area: only there, and only while the message is open in the tab
+    /*
+     * Shows a reply of Rspamd in the notification area: only there, and only while the message is open in the
+     * tab. The experiment checks, whether the message is displayed there, at the very moment of writing: the
+     * add-on learns of another message displayed in the tab only after a pause. The sound follows a written reply.
+     */
     async function showReply(string = "", logLevel = "warn") {
-        const areaId = "rspamdSpamnessNotificationArea";
-        await withTab(({windowId, index}) => {
-            browser.spamHeaders.setHeaderValue(windowId, index, areaId, "headerValue", string);
-            browser.spamHeaders.setHeaderValue(windowId, index, areaId, "notificationClass", logLevel);
-            if (string) notificationSound.play();
-        });
+        const written = await withTab(({windowId, index}) => browser.spamHeaders
+            .showNotification(windowId, index, message.id, string, logLevel).catch(() => false));
+        if (written && string) notificationSound.play();
     }
 
     async function sendRequestToRspamd(endpointType) {
@@ -197,12 +207,7 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
             return null;
         } finally {
             // The header of the tab is the same with another message: the spinner is hidden in it anyway
-            if (shown) {
-                await withTab(({windowId, index}) => {
-                    browser.spamHeaders
-                        .setHeaderValue(windowId, index, "in-progress-spinner", "classListAdd", "spinner-hidden");
-                }, false);
-            }
+            if (shown) await withTab(hideSpinner, false);
         }
     }
 
@@ -461,6 +466,8 @@ browser.mailTabs.onSelectedMessagesChanged.addListener((tab, selectedMessages) =
 initMessageHeader();
 
 browser.messageDisplay.onMessageDisplayed.addListener((tab, message) => {
+    // A request can be still running for the message displayed before: its spinner is not shown in this header
+    if (displayedMessages.get(tab.id) !== message.id) hideSpinner(tab);
     displayedMessages.set(tab.id, message.id);
     addControlsToWindow(tab.windowId, tab.index);
 

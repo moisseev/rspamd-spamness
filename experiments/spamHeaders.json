@@ -68,6 +68,34 @@
         ]
       },
       {
+        "name": "showNotification",
+        "description": "Show a reply in the notification area of the message, if the message is displayed in the tab, and return whether it is shown",
+        "async": true,
+        "type": "function",
+        "parameters": [
+          {
+            "name": "windowId",
+            "type": "integer"
+          },
+          {
+            "name": "tabIndex",
+            "type": "integer"
+          },
+          {
+            "name": "messageId",
+            "type": "integer"
+          },
+          {
+            "name": "value",
+            "type": "string"
+          },
+          {
+            "name": "className",
+            "type": "string"
+          }
+        ]
+      },
+      {
         "name": "addSymbol",
         "description": "Add symbol to the Rules header",
         "type": "function",
