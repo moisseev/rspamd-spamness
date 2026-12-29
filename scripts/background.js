@@ -16,13 +16,22 @@ const displayedMessages = new Map();
  * Thunderbird every time, as not every change of it is reported to the add-on (e.g. a collapsed thread). A message
  * tab or window shows one message and has no selection.
  */
-async function isOpenMessage(tab, message) {
-    if (displayedMessages.get(tab.id) !== message.id) return false;
+function isOpenMessage(tab, message) {
+    return displayedMessages.get(tab.id) === message.id && isSelectedAlone(tab, message);
+}
+
+/*
+ * Whether the message is selected alone in the tab. The selection is read asynchronously: its list can be outdated,
+ * when it is returned, so whether the message is displayed is checked once more after the reading (see withTab).
+ */
+async function isSelectedAlone(tab, message) {
     if (!tab.mailTab) return true;
 
     // A list, which cannot be read, means that nothing is selected in the tab any more
     const messageList = await browser.mailTabs.getSelectedMessages(tab.id).catch(() => null);
-    return messageList?.messages.length === 1 && messageList.messages[0].id === message.id;
+
+    // A list of several pages is not a selection of one message, whatever its first page is
+    return messageList?.id === null && messageList.messages.length === 1 && messageList.messages[0].id === message.id;
 }
 
 function disableSymGroupingMenuitem(group) {
@@ -122,10 +131,15 @@ async function sendMessageToRspamd(message, buttonId, tab, action) {
         messageBody = libMimeStrip.stripNonTextBodies(rawText);
     }
 
-    // Runs the function for the tab of the message, read anew: it can be moved or closed meanwhile
+    /*
+     * Runs the function for the tab of the message, read anew: it can be moved or closed meanwhile. The tab is read
+     * after the selection, right before the function: its position can change during the reading. Whether the
+     * message is displayed is checked last, when nothing is awaited any more.
+     */
     async function withTab(write, onlyIfOpen = true) {
+        if (onlyIfOpen && !(await isSelectedAlone(tab, message))) return false;
         const currentTab = await browser.tabs.get(tab.id).catch(() => null);
-        if (!currentTab || (onlyIfOpen && !(await isOpenMessage(tab, message)))) return false;
+        if (!currentTab || (onlyIfOpen && displayedMessages.get(tab.id) !== message.id)) return false;
 
         write(currentTab);
         return true;
